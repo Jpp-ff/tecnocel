@@ -15,17 +15,10 @@ REQUIRED.forEach(key => {
   }
 });
 
-// Temporal (hasta la fase 7): lo que aún no se migra sigue usando Sheets.
-// Las credenciales de Google las valida config/sheets.js al usarlas.
-if (!process.env.SHEETS_ID) {
-  console.warn('⚠️  SHEETS_ID no configurada: fallarán las funciones que todavía usan Google Sheets.');
-}
-
 module.exports = {
   port:        process.env.PORT || 3000,
   frontendUrl: process.env.FRONTEND_URL || 'http://localhost:5500',
   databaseUrl: process.env.DATABASE_URL,
-  sheetsId:    process.env.SHEETS_ID,
   secretKey:   process.env.SECRET_KEY,
   adminHash:   process.env.ADMIN_PASSWORD_HASH,
 };

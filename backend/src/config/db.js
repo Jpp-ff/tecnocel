@@ -4,13 +4,14 @@
  * Solo los repositorios deben usar este módulo para leer o escribir datos.
  */
 const { Pool, types } = require('pg');
-const env = require('./env');
+require('./env'); // primero: carga backend/.env y valida
+const { opcionesConexion } = require('./ssl');
 
 // NUMERIC (OID 1700) llega como texto por defecto; lo queremos como número.
 types.setTypeParser(1700, parseFloat);
 
 const pool = new Pool({
-  connectionString: env.databaseUrl,
+  ...opcionesConexion(), // DATABASE_URL y, si se pide, SSL
   connectionTimeoutMillis: 5000, // si la BD no responde, fallar en vez de esperar sin fin
 });
 

@@ -1,6 +1,6 @@
 /**
  * cotizar.handler.js — Responsabilidad ÚNICA: conducir el flujo conversacional
- * de cotización paso a paso, guardar la orden en Google Sheets al terminar,
+ * de cotización paso a paso, guardar la orden en la base de datos al terminar,
  * y avisar al propietario del taller por WhatsApp de la nueva solicitud.
  */
 const ordenesService = require('../../services/ordenes.service');

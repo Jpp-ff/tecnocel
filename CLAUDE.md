@@ -7,29 +7,32 @@ Sistema de un laboratorio de reparación de celulares:
 - `frontend/` — landing page, panel administrativo (`admin/`) y escáner QR (`scanner/`). HTML + JS sin build.
 - `backend/` — API REST con Express (`src/app.js`) y bot de WhatsApp con Baileys (`src/bot/bot.js`, proceso aparte: `npm run bot`).
 - `analytics/` — análisis en Python (pandas + scikit-learn), punto de entrada `analizar.py`.
+- `db/schema/` — esquema de PostgreSQL. `db/seeds/` — datos de prueba, solo para local.
+- `docs/DESPLIEGUE_POSTGRES.md` — pasos y riesgos para llevar la migración a producción.
 
 Arquitectura en capas: controllers → services → repositories → config. Solo los repositorios hablan con el almacenamiento.
 
-## Tarea en curso: migrar de Google Sheets a PostgreSQL
+## Migración de Google Sheets a PostgreSQL (fases 1 a 7 completas; falta la 8)
 Rama de trabajo: `feature/migracion-postgres`. La rama de producción es `master` (despliega automáticamente): nunca hacer commit directo en ella.
 
 ### Decisiones ya tomadas (no reabrir sin preguntar)
 - PostgreSQL corre **solo en local** con Docker Compose. Producción (Railway) no se toca en esta etapa.
 - **No** se migran los datos reales de Sheets ni `backend/data/usuarios.json`. La base arranca vacía.
 - Las **sesiones de login pasan a la base** (tabla `sesiones`).
-- **SQL directo con `pg`** (node-postgres). Sin ORM, sin query builders. Esquema en `db/init/*.sql`.
+- **SQL directo con `pg`** (node-postgres). Sin ORM, sin query builders. Esquema en `db/schema/*.sql`.
 - Python usa SQLAlchemy + psycopg para leer/escribir.
 
 ### Fases (una por sesión; no hacer commits hasta que el usuario lo pida)
 1. Preparación: este archivo, `backend/.env.example`, rama nueva. ✅
-2. Infraestructura: `docker-compose.yml`, `db/init/001_schema.sql`, `backend/src/config/db.js`, `env.js` con `DATABASE_URL`, `/health` con `SELECT 1`.
-3. Inventario y movimientos (repositorios + `inventario.service.js`, `ajustarStock` transaccional).
-4. Órdenes de servicio (repositorio + `ordenes.service.js`; `notificado` booleano).
-5. Usuarios, tokens de recuperación y sesiones (+ `await` en auth).
-6. Analytics Python y `analisis.service.js` leyendo tablas `predicciones_*`.
-7. Limpieza: quitar `googleapis`, `gspread`, `config/sheets.js`, `cotizacion.*`; `API_URL` configurable; eslint en CI.
+2. Infraestructura: `docker-compose.yml`, esquema, `backend/src/config/db.js`, `env.js` con `DATABASE_URL`, `/health` con `SELECT 1`. ✅
+3. Inventario y movimientos (repositorios + `inventario.service.js`, `ajustarStock` transaccional). ✅
+4. Órdenes de servicio (repositorio + `ordenes.service.js`; `notificado` booleano). ✅
+5. Usuarios, tokens de recuperación y sesiones (+ `await` en auth). ✅
+6. Analytics Python y `analisis.service.js` leyendo tablas `predicciones_*`. ✅
+7. Limpieza: Google Sheets eliminado, esquema separado de semillas, `db:schema`, SSL opcional, ESLint en CI y documentación. ✅
+8. **Pendiente:** script de migración de los datos reales de Sheets (conservando los IDs). La rama no debe unirse a `master` sin resolver lo descrito en `docs/DESPLIEGUE_POSTGRES.md`.
 
-Entre fases el sistema debe seguir funcionando: lo que aún no se migró sigue usando Sheets.
+Pendientes fuera de la migración: el panel no permite elegir los motivos `garantia` ni `merma_error`; falta decidir dónde corren el bot y el análisis en producción.
 
 ### Reglas obligatorias
 1. **No cambiar el contrato de la API.** Mismas rutas, mismos códigos HTTP, misma forma `{ success, data | message }` y mismos nombres de campo en `snake_case` (`id`, `stock_minimo`, `fecha_alta`, `id_orden`, `nombre_cliente`, `id_movimiento`, `stock_resultante`, ...). El frontend no se modifica salvo `API_URL` en la fase 7.
@@ -45,13 +48,15 @@ Entre fases el sistema debe seguir funcionando: lo que aún no se migró sigue u
 
 ## Comandos
 ```bash
-docker compose up -d            # levantar Postgres (desde la raíz, a partir de la fase 2)
+docker compose up -d            # levantar Postgres (desde la raíz)
 docker compose down             # detener (los datos quedan en el volumen)
-docker compose down -v          # borrar también los datos y volver a correr db/init
+docker compose down -v          # BORRA los datos; al levantar se cargan db/schema y db/seeds
 docker compose exec db psql -U tecnocel -d tecnocel   # consola SQL
 
-cd backend && npm install && npm run dev   # API en http://localhost:3000
+cd backend && npm ci && npm run dev        # API en http://localhost:3000 (npm 10; ver README)
 cd backend && npm run bot                  # bot de WhatsApp (escanear QR)
+cd backend && npm run lint                 # lint
+cd backend && npm run db:schema            # crea el esquema en una base VACÍA (sin semillas)
 cd analytics && pip install -r requirements.txt && python analizar.py
 ```
 Host de Postgres: `localhost:5432` si el backend corre en tu máquina; `db:5432` si corre dentro de Compose.

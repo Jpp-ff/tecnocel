@@ -8,7 +8,7 @@
  *
  * ¿Por qué separado? Porque necesita mantener una conexión abierta todo el
  * tiempo (a diferencia de las rutas HTTP, que responden y terminan). Ambos
- * procesos comparten la misma fuente de verdad: Google Sheets.
+ * procesos comparten la misma fuente de verdad: PostgreSQL.
  */
 require('../config/env'); // primero: carga backend/.env y valida, igual que la API
 const { default: makeWASocket, DisconnectReason, useMultiFileAuthState, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys');
