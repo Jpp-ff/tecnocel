@@ -11,7 +11,7 @@ Sistema de un laboratorio de reparación de celulares:
 Arquitectura en capas: controllers → services → repositories → config. Solo los repositorios hablan con el almacenamiento.
 
 ## Tarea en curso: migrar de Google Sheets a PostgreSQL
-Rama de trabajo: `feature/migracion-postgres`. Nunca hacer commit directo a `main` (despliega automáticamente).
+Rama de trabajo: `feature/migracion-postgres`. La rama de producción es `master` (despliega automáticamente): nunca hacer commit directo en ella.
 
 ### Decisiones ya tomadas (no reabrir sin preguntar)
 - PostgreSQL corre **solo en local** con Docker Compose. Producción (Railway) no se toca en esta etapa.
@@ -20,7 +20,7 @@ Rama de trabajo: `feature/migracion-postgres`. Nunca hacer commit directo a `mai
 - **SQL directo con `pg`** (node-postgres). Sin ORM, sin query builders. Esquema en `db/init/*.sql`.
 - Python usa SQLAlchemy + psycopg para leer/escribir.
 
-### Fases (una por sesión, un commit por fase)
+### Fases (una por sesión; no hacer commits hasta que el usuario lo pida)
 1. Preparación: este archivo, `backend/.env.example`, rama nueva. ✅
 2. Infraestructura: `docker-compose.yml`, `db/init/001_schema.sql`, `backend/src/config/db.js`, `env.js` con `DATABASE_URL`, `/health` con `SELECT 1`.
 3. Inventario y movimientos (repositorios + `inventario.service.js`, `ajustarStock` transaccional).
