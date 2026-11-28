@@ -10,7 +10,7 @@
  * tiempo (a diferencia de las rutas HTTP, que responden y terminan). Ambos
  * procesos comparten la misma fuente de verdad: Google Sheets.
  */
-require('dotenv').config();
+require('../config/env'); // primero: carga backend/.env y valida, igual que la API
 const { default: makeWASocket, DisconnectReason, useMultiFileAuthState, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys');
 const qrcode = require('qrcode-terminal');
 const pino = require('pino');
@@ -20,6 +20,7 @@ const menuHandler = require('./handlers/menu.handler');
 const ordenesService = require('../services/ordenes.service');
 
 const INTERVALO_REVISAR_LISTAS_MS = 30_000; // cada 30 segundos
+let intervaloRevision = null; // un solo ciclo de avisos activo a la vez
 
 async function iniciarBot() {
   const { state, saveCreds } = await useMultiFileAuthState(path.join(__dirname, '../../auth_info'));
@@ -43,6 +44,7 @@ async function iniciarBot() {
       iniciarRevisionDeOrdenesListas(socket);
     }
     if (connection === 'close') {
+      clearInterval(intervaloRevision); // ese socket ya no puede enviar avisos
       const codigo = lastDisconnect?.error?.output?.statusCode;
       const razon = lastDisconnect?.error?.message || 'sin detalle';
       console.log('Conexión cerrada. Código:', codigo, '| Razón:', razon);
@@ -72,25 +74,41 @@ async function iniciarBot() {
 }
 
 /**
- * Cada cierto tiempo revisa Google Sheets buscando órdenes que el panel ya
+ * Cada cierto tiempo revisa la base de datos buscando órdenes que el panel ya
  * marcó como "listo" pero que el cliente todavía no sabe. Este es el punto
  * de conexión entre el panel administrativo (proceso HTTP) y el bot
- * (proceso aparte): ambos leen y escriben la misma hoja, sin necesitar
+ * (proceso aparte): ambos leen y escriben la misma tabla, sin necesitar
  * comunicarse directamente entre sí.
+ *
+ * Cada orden se reclama (notificado = true) ANTES de enviar, para que dos
+ * ciclos no avisen dos veces. Si el envío falla, se libera para reintentar.
  */
 function iniciarRevisionDeOrdenesListas(socket) {
-  setInterval(async () => {
+  clearInterval(intervaloRevision);
+  intervaloRevision = setInterval(async () => {
     try {
       const pendientes = await ordenesService.listarPendientesDeNotificar();
-      for (const orden of pendientes) {
+      for (const pendiente of pendientes) {
+        const orden = await ordenesService.reclamarNotificacion(pendiente.id_orden);
+        if (!orden) continue; // otro ciclo ya la tomó, o dejó de estar "listo"
+
         const destino = orden.telefono.includes('@') ? orden.telefono : orden.telefono + '@s.whatsapp.net';
         const mensaje =
           'Hola ' + orden.nombre_cliente + ', tu ' + orden.dispositivo +
           ' (' + orden.modelo_especifico + ') ya está listo para recoger en Tecnocel.\n\n' +
           'Horario: Lun-Vie 10am-8pm, Sáb 10am-6pm.';
 
-        await socket.sendMessage(destino, { text: mensaje });
-        await ordenesService.marcarComoNotificada(orden.id_orden);
+        try {
+          await socket.sendMessage(destino, { text: mensaje });
+        } catch (err) {
+          console.error('No se pudo avisar la orden ' + orden.id_orden + ':', err.message);
+          try {
+            await ordenesService.liberarNotificacion(orden.id_orden); // se reintenta en el siguiente ciclo
+          } catch (errLiberar) {
+            console.error('La orden ' + orden.id_orden + ' quedó marcada sin aviso; revísala a mano:', errLiberar.message);
+          }
+          continue;
+        }
         await new Promise(resolve => setTimeout(resolve, 1500)); // pequeño respiro entre mensajes
       }
     } catch (err) {
