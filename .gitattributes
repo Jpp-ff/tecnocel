@@ -1,0 +1,3 @@
+# Fines de línea: LF en el repositorio y en la copia de trabajo, también en Windows
+# (tiene prioridad sobre core.autocrlf). Git detecta solo los archivos binarios.
+* text=auto eol=lf
