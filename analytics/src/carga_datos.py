@@ -3,20 +3,21 @@ carga_datos.py — Responsabilidad ÚNICA: obtener los datos crudos del sistema,
 sin importar de dónde vengan.
 
 Funciona en dos modos, de forma automática:
-  1) MODO SHEETS: si existen credenciales de Google configuradas, lee directo
-     de las hojas "Inventario" y "Movimientos" del Google Sheets real.
-     Las credenciales se pueden dar de DOS formas (se prueban en este orden):
-       a) GOOGLE_CREDENTIALS_PATH en el .env → ruta a tu archivo .json descargado
-          (RECOMENDADO: evita cualquier problema de copiar/pegar la clave privada)
-       b) GOOGLE_CREDENTIALS_JSON en el .env → el JSON completo pegado en una línea
-  2) MODO LOCAL (respaldo): si no hay credenciales configuradas todavía,
-     busca los archivos CSV que el panel administrativo ya sabe exportar
-     dentro de analytics/datos/.
+  1) MODO BASE DE DATOS: si DATABASE_URL está definida, lee las tablas
+     inventario, movimientos y ordenes_servicio de PostgreSQL. Si la base no
+     responde, el análisis termina con error: no se usan CSV viejos sin avisar.
+  2) MODO LOCAL (respaldo): si DATABASE_URL no está definida, busca los
+     archivos CSV que el panel administrativo ya sabe exportar dentro de
+     analytics/datos/.
+
+En modo base de datos, las fechas se entregan en hora de México y sin zona
+horaria (así las semanas son las del taller, no las de UTC), los NUMERIC como
+float y los textos vacíos como ''.
 """
-import os
-import json
 import pandas as pd
 from pathlib import Path
+
+from src.conexion import ZONA_HORARIA, hay_base_de_datos, crear_motor
 
 CARPETA_DATOS_LOCAL = Path(__file__).resolve().parent.parent / 'datos'
 
@@ -27,45 +28,25 @@ COLUMNAS_ORDENES = ['id_orden', 'nombre_cliente', 'telefono', 'dispositivo', 'mo
                     'problema', 'estado', 'fecha_cotizacion', 'fecha_listo', 'fecha_entrega', 'notas_entrega']
 
 
-def _hay_credenciales_sheets():
-    tiene_ruta = bool(os.getenv('GOOGLE_CREDENTIALS_PATH'))
-    tiene_json = bool(os.getenv('GOOGLE_CREDENTIALS_JSON'))
-    tiene_id = bool(os.getenv('SHEETS_ID'))
-    return tiene_id and (tiene_ruta or tiene_json)
+def _leer_tabla(tabla, columnas, orden, fechas=(), decimales=(), textos_opcionales=()):
+    # tabla, columnas y orden son constantes de este archivo, nunca datos de un usuario.
+    from sqlalchemy import text
+    motor = crear_motor()
+    try:
+        with motor.connect() as conexion:
+            df = pd.read_sql_query(text(f'SELECT {", ".join(columnas)} FROM {tabla} ORDER BY {orden}'), conexion)
+    finally:
+        motor.dispose()
 
-
-def _cargar_credenciales_dict():
-    """
-    Obtiene el diccionario de credenciales, ya sea desde un archivo .json
-    en disco (opción recomendada, evita problemas de escape de la clave
-    privada) o desde la variable de entorno GOOGLE_CREDENTIALS_JSON.
-    """
-    ruta_credenciales = os.getenv('GOOGLE_CREDENTIALS_PATH')
-    if ruta_credenciales:
-        ruta = Path(ruta_credenciales)
-        if not ruta.exists():
-            raise FileNotFoundError(
-                f'GOOGLE_CREDENTIALS_PATH apunta a "{ruta}" pero ese archivo no existe. '
-                f'Verifica la ruta en tu .env.'
-            )
-        with open(ruta, 'r', encoding='utf-8') as f:
-            return json.load(f)
-
-    texto_json = os.environ.get('GOOGLE_CREDENTIALS_JSON', '')
-    return json.loads(texto_json)
-
-
-def _leer_hoja_sheets(nombre_hoja):
-    import gspread
-    from google.oauth2.service_account import Credentials
-
-    creds_dict = _cargar_credenciales_dict()
-    scopes = ['https://www.googleapis.com/auth/spreadsheets.readonly']
-    credenciales = Credentials.from_service_account_info(creds_dict, scopes=scopes)
-    cliente = gspread.authorize(credenciales)
-    hoja = cliente.open_by_key(os.environ['SHEETS_ID']).worksheet(nombre_hoja)
-    registros = hoja.get_all_records()
-    return pd.DataFrame(registros)
+    for columna in fechas:
+        df[columna] = (pd.to_datetime(df[columna], utc=True)
+                       .dt.tz_convert(ZONA_HORARIA)
+                       .dt.tz_localize(None))
+    for columna in decimales:
+        df[columna] = df[columna].astype(float)
+    for columna in textos_opcionales:
+        df[columna] = df[columna].fillna('')
+    return df
 
 
 def _leer_csv_local(nombre_archivo, columnas_esperadas):
@@ -77,24 +58,27 @@ def _leer_csv_local(nombre_archivo, columnas_esperadas):
 
 
 def cargar_inventario():
-    if _hay_credenciales_sheets():
-        print('Conectando a Google Sheets — hoja "Inventario"...')
-        return _leer_hoja_sheets('Inventario')
-    print('Sin credenciales de Sheets todavía — usando CSV local (analytics/datos/inventario_tecnocel.csv)')
+    if hay_base_de_datos():
+        print('Leyendo de PostgreSQL — tabla "inventario"...')
+        return _leer_tabla('inventario', COLUMNAS_INVENTARIO, 'fecha_alta, id',
+                           fechas=['fecha_alta'], decimales=['precio'])
+    print('Sin DATABASE_URL — usando CSV local (analytics/datos/inventario_tecnocel.csv)')
     return _leer_csv_local('inventario_tecnocel.csv', COLUMNAS_INVENTARIO)
 
 
 def cargar_movimientos():
-    if _hay_credenciales_sheets():
-        print('Conectando a Google Sheets — hoja "Movimientos"...')
-        return _leer_hoja_sheets('Movimientos')
-    print('Sin credenciales de Sheets todavía — usando CSV local (analytics/datos/movimientos_tecnocel.csv)')
+    if hay_base_de_datos():
+        print('Leyendo de PostgreSQL — tabla "movimientos"...')
+        return _leer_tabla('movimientos', COLUMNAS_MOVIMIENTOS, 'fecha, id_movimiento',
+                           fechas=['fecha'], textos_opcionales=['id_pieza', 'marca', 'modelo', 'motivo'])
+    print('Sin DATABASE_URL — usando CSV local (analytics/datos/movimientos_tecnocel.csv)')
     return _leer_csv_local('movimientos_tecnocel.csv', COLUMNAS_MOVIMIENTOS)
 
 
 def cargar_ordenes():
-    if _hay_credenciales_sheets():
-        print('Conectando a Google Sheets — hoja "Ordenes_Servicio"...')
-        return _leer_hoja_sheets('Ordenes_Servicio')
-    print('Sin credenciales de Sheets todavía — usando CSV local (analytics/datos/ordenes_tecnocel.csv), si existe')
+    if hay_base_de_datos():
+        print('Leyendo de PostgreSQL — tabla "ordenes_servicio"...')
+        return _leer_tabla('ordenes_servicio', COLUMNAS_ORDENES, 'fecha_cotizacion, id_orden',
+                           fechas=['fecha_cotizacion', 'fecha_listo', 'fecha_entrega'])
+    print('Sin DATABASE_URL — usando CSV local (analytics/datos/ordenes_tecnocel.csv), si existe')
     return _leer_csv_local('ordenes_tecnocel.csv', COLUMNAS_ORDENES)
