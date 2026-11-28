@@ -9,8 +9,7 @@ venv/
 .env
 backend/auth_info/
 backend/credenciales/
-backend/data/usuarios.json
-backend/data/reset_tokens.json
+backend/data/
 
 # Reportes generados
 analytics/reportes/*.png

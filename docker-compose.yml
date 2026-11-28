@@ -1,0 +1,43 @@
+# docker-compose.yml — Responsabilidad ÚNICA: levantar PostgreSQL en LOCAL.
+# Producción (Railway) no usa este archivo.
+# Las variables POSTGRES_* salen de backend/.env.
+
+name: tecnocel
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file: backend/.env
+    ports:
+      - "127.0.0.1:5432:5432"   # solo accesible desde esta máquina
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Los .sql solo se ejecutan cuando el volumen está vacío, en orden alfabético.
+      # Se montan uno por uno: el esquema (001) siempre antes que las semillas.
+      # Al agregar un archivo en db/, añadir aquí su montaje.
+      - ./db/schema/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+      - ./db/seeds/002_seed_inventario.sql:/docker-entrypoint-initdb.d/002_seed_inventario.sql:ro
+      - ./db/seeds/003_seed_ordenes.sql:/docker-entrypoint-initdb.d/003_seed_ordenes.sql:ro
+      - ./db/seeds/004_seed_movimientos.sql:/docker-entrypoint-initdb.d/004_seed_movimientos.sql:ro
+    healthcheck:
+      # $$ evita que Compose sustituya la variable: la expande el contenedor
+      # -h 127.0.0.1: durante la inicialización el servidor temporal no escucha por TCP,
+      # así no se marca como sana antes de terminar de cargar los .sql
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Opcional: interfaz web en http://localhost:8080 (servidor: db)
+  adminer:
+    image: adminer:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:

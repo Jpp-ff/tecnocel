@@ -3,9 +3,9 @@
  * órdenes de servicio (cotizaciones). No sabe nada de WhatsApp ni de HTTP
  * — el bot y los controladores del panel consumen este servicio por igual.
  */
-const sheetsRepo = require('../repositories/sheets.repository');
+const ordenesRepo = require('../repositories/ordenes.repository');
+const { siguienteMs } = require('../utils/ids');
 
-const HOJA_ORDENES = 'Ordenes_Servicio';
 const TRANSICIONES_VALIDAS = {
   pendiente: ['en_reparacion'],
   en_reparacion: ['listo'],
@@ -13,90 +13,82 @@ const TRANSICIONES_VALIDAS = {
   entregado: [],
 };
 
+function _error(mensaje, status) {
+  const error = new Error(mensaje);
+  error.status = status;
+  return error;
+}
+
+const _esIdRepetido = err => err.code === '23505' && err.constraint === 'ordenes_servicio_pkey';
+
 class OrdenesService {
   async crear({ nombreCliente, telefono, dispositivo, modeloEspecifico, problema }) {
-    const orden = {
-      id_orden: 'ORD-' + Date.now(),
-      nombre_cliente: nombreCliente,
-      telefono,
-      dispositivo,
-      modelo_especifico: modeloEspecifico || '',
-      problema,
-      estado: 'pendiente',
-      fecha_cotizacion: new Date().toISOString(),
-      fecha_listo: '',
-      fecha_entrega: '',
-      notas_entrega: '',
-      notificado: '',
+    const guardar = () => {
+      const ms = siguienteMs();
+      return ordenesRepo.crear({
+        id_orden: 'ORD-' + ms,
+        nombre_cliente: nombreCliente,
+        telefono,
+        dispositivo,
+        modelo_especifico: modeloEspecifico || '',
+        problema,
+        estado: 'pendiente',
+        fecha_cotizacion: new Date(ms).toISOString(),
+      });
     };
-    await sheetsRepo.append(HOJA_ORDENES, [
-      orden.id_orden, orden.nombre_cliente, orden.telefono, orden.dispositivo,
-      orden.modelo_especifico, orden.problema, orden.estado, orden.fecha_cotizacion,
-      orden.fecha_listo, orden.fecha_entrega, orden.notas_entrega, orden.notificado,
-    ]);
-    return orden;
+
+    try {
+      return await guardar();
+    } catch (err) {
+      // El bot y la API son procesos distintos: podrían generar el mismo ID. Un solo reintento.
+      if (!_esIdRepetido(err)) throw err;
+      return await guardar();
+    }
   }
 
   async listar() {
-    return sheetsRepo.getAllComoObjetos(HOJA_ORDENES);
+    return ordenesRepo.listar();
   }
 
   async cambiarEstado(idOrden, nuevoEstado, notas) {
-    const { numeroFila, fila, encabezado } = await sheetsRepo.encontrarFilaPorId(HOJA_ORDENES, 'id_orden', idOrden);
-    if (numeroFila === -1) {
-      const error = new Error('Orden no encontrada.');
-      error.status = 404;
-      throw error;
+    // Cada estado de destino tiene un único estado anterior permitido
+    const estadoAnterior = Object.keys(TRANSICIONES_VALIDAS)
+      .find(estado => TRANSICIONES_VALIDAS[estado].includes(nuevoEstado));
+
+    if (estadoAnterior) {
+      const orden = await ordenesRepo.cambiarEstado(
+        idOrden, estadoAnterior, nuevoEstado, new Date().toISOString(), notas || null,
+      );
+      if (orden) return { id_orden: idOrden, estado: nuevoEstado };
     }
 
-    const idxEstado = encabezado.indexOf('estado');
-    const estadoActual = fila[idxEstado];
-    const permitidas = TRANSICIONES_VALIDAS[estadoActual] || [];
-    if (!permitidas.includes(nuevoEstado)) {
-      const error = new Error(`No se puede pasar de "${estadoActual}" a "${nuevoEstado}".`);
-      error.status = 400;
-      throw error;
-    }
-
-    const filaActualizada = [...fila];
-    filaActualizada[idxEstado] = nuevoEstado;
-    const ahora = new Date().toISOString();
-
-    if (nuevoEstado === 'listo') {
-      const idx = encabezado.indexOf('fecha_listo');
-      filaActualizada[idx] = ahora;
-      const idxNotificado = encabezado.indexOf('notificado');
-      filaActualizada[idxNotificado] = ''; // el bot lo detectará y notificará al cliente
-    }
-    if (nuevoEstado === 'entregado') {
-      filaActualizada[encabezado.indexOf('fecha_entrega')] = ahora;
-      if (notas) filaActualizada[encabezado.indexOf('notas_entrega')] = notas;
-    }
-
-    await sheetsRepo.updateRow(HOJA_ORDENES, numeroFila, filaActualizada);
-    return { id_orden: idOrden, estado: nuevoEstado };
+    const estadoActual = await ordenesRepo.obtenerEstado(idOrden);
+    if (estadoActual === null) throw _error('Orden no encontrada.', 404);
+    throw _error(`No se puede pasar de "${estadoActual}" a "${nuevoEstado}".`, 400);
   }
 
   /** Usado por la opción "Consultar estatus" del bot: busca las órdenes de ese cliente por su número. */
   async buscarPorTelefono(telefono) {
-    const ordenes = await this.listar();
-    return ordenes
-      .filter(o => o.telefono === telefono)
-      .sort((a, b) => new Date(b.fecha_cotizacion) - new Date(a.fecha_cotizacion));
+    return ordenesRepo.buscarPorTelefono(telefono);
   }
 
   /** Usado por el bot: órdenes que ya están "listo" pero aún no se avisó al cliente. */
   async listarPendientesDeNotificar() {
-    const ordenes = await this.listar();
-    return ordenes.filter(o => o.estado === 'listo' && o.notificado !== 'si');
+    return ordenesRepo.listarPendientesDeNotificar();
+  }
+
+  /** Usado por el bot antes de enviar: devuelve la orden, o null si otro ciclo ya la tomó. */
+  async reclamarNotificacion(idOrden) {
+    return ordenesRepo.reclamarNotificacion(idOrden);
+  }
+
+  /** Usado por el bot si el envío falla, para que se reintente. */
+  async liberarNotificacion(idOrden) {
+    await ordenesRepo.cambiarNotificado(idOrden, false);
   }
 
   async marcarComoNotificada(idOrden) {
-    const { numeroFila, fila, encabezado } = await sheetsRepo.encontrarFilaPorId(HOJA_ORDENES, 'id_orden', idOrden);
-    if (numeroFila === -1) return;
-    const filaActualizada = [...fila];
-    filaActualizada[encabezado.indexOf('notificado')] = 'si';
-    await sheetsRepo.updateRow(HOJA_ORDENES, numeroFila, filaActualizada);
+    await ordenesRepo.cambiarNotificado(idOrden, true);
   }
 }
 

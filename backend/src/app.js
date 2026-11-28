@@ -6,7 +6,8 @@ const express = require('express');
 const helmet  = require('helmet');
 const cors    = require('cors');
 const rateLimit = require('express-rate-limit');
-require('dotenv').config();
+const env = require('./config/env'); // primero: carga .env y valida antes que el resto
+const db = require('./config/db');
 
 const authRouter = require('./controllers/auth.controller');
 const inventarioRouter = require('./controllers/inventario.controller');
@@ -21,7 +22,13 @@ app.set('trust proxy', 1);
 
 // ── Seguridad ────────────────────────────────────
 app.use(helmet());
-app.use(cors({ origin: process.env.FRONTEND_URL || '*' }));
+
+// FRONTEND_URL admite varios orígenes separados por comas.
+const origenes = (process.env.FRONTEND_URL || '')
+  .split(',')
+  .map(origen => origen.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+app.use(cors({ origin: origenes.length > 1 ? origenes : origenes[0] || '*' }));
 app.use(express.json({ limit: '10kb' }));
 
 // Límite general: protege contra ráfagas de peticiones (abuso o DDoS a nivel de aplicación).
@@ -56,7 +63,15 @@ app.use('/api/ordenes', ordenesRouter);
 app.use('/api/analisis', analisisRouter);
 
 // ── Health check ─────────────────────────────────
-app.get('/health', (_req, res) => res.json({ status: 'ok', app: 'Tecnocel API v1' }));
+app.get('/health', async (_req, res) => {
+  try {
+    await db.query('SELECT 1');
+    res.json({ status: 'ok', app: 'Tecnocel API v1', db: 'ok' });
+  } catch (err) {
+    console.error('❌ /health: la base de datos no responde:', err.message || err.code);
+    res.status(503).json({ status: 'error', app: 'Tecnocel API v1', db: 'error' });
+  }
+});
 
 // ── Error handler global ─────────────────────────
 app.use((err, _req, res, _next) => {
@@ -64,7 +79,7 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ success: false, message: 'Error interno del servidor' });
 });
 
-const PORT = process.env.PORT || 3000;
+const PORT = env.port;
 app.listen(PORT, () =>
   console.log(`🚀 Tecnocel API corriendo en http://localhost:${PORT}`)
 );

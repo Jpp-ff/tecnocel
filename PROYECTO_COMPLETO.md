@@ -1,6 +1,10 @@
 # TECNOCEL — PROYECTO FINAL DE ESTADÍAS
 ## Guía Maestra Completa
 
+> **Documento histórico.** Describe el planteamiento original, que usaba Google Sheets, y no
+> se ha actualizado. Para instalar y ejecutar el proyecto consulta el [README](README.md);
+> para producción, [docs/DESPLIEGUE_POSTGRES.md](docs/DESPLIEGUE_POSTGRES.md).
+
 ---
 
 ## 1. RESUMEN EJECUTIVO

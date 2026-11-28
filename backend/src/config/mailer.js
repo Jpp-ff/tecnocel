@@ -22,7 +22,24 @@ function crearTransportador() {
   });
 }
 
+// Solo para probar en tu máquina sin configurar el correo. Se exige además que el
+// enlace sea local, para no escribir un enlace real en los registros de un servidor
+// donde falte NODE_ENV.
+function _mostrarEnlaceEnConsola(enlaceReset) {
+  if (process.env.NODE_ENV === 'production') return false;
+  if (process.env.EMAIL_USER && process.env.EMAIL_APP_PASSWORD) return false;
+  try {
+    return ['localhost', '127.0.0.1'].includes(new URL(enlaceReset).hostname);
+  } catch {
+    return false;
+  }
+}
+
 async function enviarCorreoRecuperacion(destinatario, nombre, enlaceReset) {
+  if (_mostrarEnlaceEnConsola(enlaceReset)) {
+    console.log(`✉️  Correo sin configurar (solo local). Enlace de recuperación para ${destinatario}:\n${enlaceReset}`);
+    return;
+  }
   const transportador = crearTransportador();
   await transportador.sendMail({
     from: `"Tecnocel Laboratorio Celular" <${process.env.EMAIL_USER}>`,

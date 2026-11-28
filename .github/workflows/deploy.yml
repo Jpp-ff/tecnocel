@@ -1,20 +1,29 @@
-# deploy.yml — CI/CD automático
-# Al hacer push a main: lint del backend, y Vercel despliega el frontend automáticamente
-name: Deploy Tecnocel
+# deploy.yml — CI de Tecnocel
+# En cada Pull Request hacia master y en cada push a master: instala y pasa el lint
+# del backend. Este flujo NO despliega: Railway (backend) y Vercel (frontend) lo
+# hacen por su cuenta al cambiar master, sin esperar a este resultado salvo que se
+# configure así en cada servicio. Ver docs/DESPLIEGUE_POSTGRES.md.
+name: CI Tecnocel
 
 on:
   push:
-    branches: [main]
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
 
 jobs:
   lint-backend:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: '20' }
-      - run: cd backend && npm ci
-      - run: cd backend && npm run lint --if-present
-
-  # El deploy del frontend lo hace Vercel automáticamente
-  # al detectar el push en GitHub (conectado en vercel.com)
+        with:
+          node-version: '20'
+      - run: npm ci
+      - run: npm run lint

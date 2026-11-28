@@ -7,12 +7,18 @@ modelos, generar reportes) sin contener él mismo ninguna lógica de negocio
 Uso:
     python analizar.py
 
-Funciona igual con o sin Google Sheets conectado (ver src/carga_datos.py).
+Lee de PostgreSQL si DATABASE_URL está definida; si no, de CSV locales
+(ver src/carga_datos.py).
 """
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+# En Windows, al redirigir la salida a un archivo, la consola no usa UTF-8 y los
+# símbolos (═, →) harían fallar el script.
+for salida in (sys.stdout, sys.stderr):
+    salida.reconfigure(encoding='utf-8')
 
 from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parent.parent / 'backend' / '.env')  # reutiliza el .env del backend
